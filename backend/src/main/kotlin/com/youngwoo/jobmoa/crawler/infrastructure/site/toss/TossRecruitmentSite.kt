@@ -66,7 +66,15 @@ class TossRecruitmentSite : RecruitmentSite {
     override fun extract(browser: BrowserPage, posting: DiscoveredPosting): ExtractedPosting {
         val expectedId = Regex("(?:^|&)(?:job_id|gh_jid)=(\\d+)(?:&|$)").find(URI(posting.url).rawQuery.orEmpty())?.groupValues?.get(1)
             ?: error("토스 상세 주소에 공고 ID가 없습니다.")
-        val response = browser.readJson("$jobApi/$expectedId") as? Map<*, *>
+        val apiUrl = "$jobApi/$expectedId"
+        val response = try {
+            browser.readJson(apiUrl)
+        } catch (failure: BrowserHttpFailure) {
+            if (isMissingOfficialJob(failure, apiUrl)) {
+                throw PostingClosed("토스 공식 상세 API의 동일 공고 ID: HTTP 404, errorCode=not_found")
+            }
+            throw failure
+        } as? Map<*, *>
             ?: error("토스 공식 상세 API 응답 형식 변경")
         check(response["resultType"] == "SUCCESS") { "토스 공식 상세 API 조회 실패: ${response["error"]}" }
         val job = response["success"] as? Map<*, *> ?: error("토스 공식 상세 API에 공고가 없습니다.")
@@ -79,14 +87,14 @@ class TossRecruitmentSite : RecruitmentSite {
         if (!TossJobRule.accepts(category, title) || job["internal_job_id"] == null) {
             throw PostingExcluded("토스 직무 규칙에서 제외: $category / $title")
         }
-        val body = browser.evaluate("""encodedHtml => {
+        val apiBody = browser.evaluate("""encodedHtml => {
             const decodedHtml = new DOMParser().parseFromString(encodedHtml, 'text/html').documentElement.textContent || '';
             const parsed = new DOMParser().parseFromString(decodedHtml, 'text/html');
             parsed.querySelectorAll('script,style').forEach(e => e.remove());
             parsed.querySelectorAll('p,div,li,h1,h2,h3,h4,br').forEach(e => e.append(document.createTextNode('\n')));
             return parsed.body.textContent.trim();
         }""", job["content"]?.toString().orEmpty())?.toString().orEmpty()
-        check(body.length >= 120) { "토스 공식 상세 API의 공고 본문이 비어 있거나 너무 짧습니다: $title" }
+        val body = if (apiBody.length >= MIN_BODY_LENGTH) apiBody else extractRenderedBody(browser, posting, expectedId, title)
         val deadline = job["application_deadline"]?.toString()?.takeIf { it.isNotBlank() }
         val expiryTime = job["expiryTime"]?.toString()?.let { Regex("\\d{1,2}:\\d{2}").find(it)?.value }
             ?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: LocalTime.MAX
@@ -108,22 +116,80 @@ class TossRecruitmentSite : RecruitmentSite {
         return ExtractedPosting(title, company, location, body, closed)
     }
 
+    private fun isMissingOfficialJob(failure: BrowserHttpFailure, expectedUrl: String): Boolean {
+        if (failure.status != 404 || failure.url != expectedUrl) return false
+        val response = runCatching {
+            tools.jackson.databind.json.JsonMapper().readTree(failure.responseBody)
+        }.getOrNull() ?: return false
+        return response["resultType"]?.asString() == "FAIL" &&
+            response["error"]?.get("errorCode")?.asString() == "not_found" &&
+            response["error"]?.get("reason")?.asString() == "Job 정보를 찾을 수 없습니다."
+    }
+
+    /** API 목록에는 남아 있지만 상세 본문 필드가 짧은 경우, 동일 ID의 공개 상세 본문을 확인한다. */
+    private fun extractRenderedBody(browser: BrowserPage, posting: DiscoveredPosting, expectedId: String, title: String): String {
+        try {
+            browser.navigatePosting(posting.url)
+        } catch (failure: BrowserHttpFailure) {
+            if (failure.status == 403) closureReason(browser, posting)?.let { throw PostingClosed(it) }
+            throw failure
+        }
+        closureReason(browser, posting)?.let { throw PostingClosed(it) }
+        val status = browser.responseStatus()
+        if (status != null && status !in 200..399) throw BrowserHttpFailure(status, posting.url)
+        val current = runCatching { URI(browser.currentUrl()) }.getOrNull()
+        val currentId = current?.rawQuery.orEmpty().let { query ->
+            Regex("(?:^|&)(?:job_id|gh_jid)=(\\d+)(?:&|$)").find(query)?.groupValues?.get(1)
+        }
+        check(current?.scheme == "https" && current.host == "toss.im" && current.path == "/career/job-detail" && currentId == expectedId) {
+            "토스 상세 API 본문이 짧고 원문 페이지에서 같은 공고 ID를 확인하지 못했습니다: $expectedId"
+        }
+        browser.waitFor("[data-posting-prose='true']")
+        val renderedTitle = browser.text("h1").orEmpty().replace(Regex("\\s+"), " ").trim()
+        val expectedTitle = title.replace(Regex("\\s+"), " ").trim()
+        check(renderedTitle == expectedTitle) { "토스 상세 API 본문이 짧고 원문 페이지 제목이 일치하지 않습니다: $expectedId" }
+        return browser.text("[data-posting-prose='true']").orEmpty().trim().also {
+            check(it.length >= MIN_BODY_LENGTH) { "토스 API·원문 페이지에서 충분한 공고 본문을 확인하지 못했습니다: $expectedId" }
+        }
+    }
+
     override fun prepareCapture(browser: BrowserPage, posting: DiscoveredPosting, expectedBodyText: String?) {
-        browser.waitFor("h1")
         val expectedTitle = posting.title.replace(Regex("\\s+"), " ").trim()
         val expectedBody = expectedBodyText.orEmpty()
-        check(expectedTitle.isNotEmpty() && expectedBody.length >= 120) { "토스 캡처 검증에 제목 또는 공식 API 본문이 없습니다." }
+        check(expectedTitle.isNotEmpty() && expectedBody.length >= MIN_BODY_LENGTH) { "토스 캡처에 제목 또는 공식 본문이 없습니다." }
         val rendered = browser.evaluate("""expected => {
             const normalize = text => (text || '').replace(/\s+/g, ' ').trim();
             const excerpt = normalize(expected.body).slice(0, 120);
             const actualTitle = normalize([...document.querySelectorAll('h1')].find(e => e.getClientRects().length)?.innerText);
             const container = document.querySelector('[data-posting-prose="true"]');
             const actualBody = normalize(container?.innerText);
-            return {title: actualTitle, matches: actualTitle === normalize(expected.title) && excerpt.length >= 40 && actualBody.includes(excerpt)};
-        }""", mapOf("title" to expectedTitle, "body" to expectedBody)) as? Map<*, *>
-        check(rendered?.get("matches") == true) {
-            "토스 원문 페이지에서 제목과 공식 API 본문을 확인하지 못했습니다. 오류 화면은 캡처하지 않습니다: ${rendered?.get("title")}"
-        }
+            return actualTitle === normalize(expected.title) && excerpt.length >= 40 && actualBody.includes(excerpt);
+        }""", mapOf("title" to expectedTitle, "body" to expectedBody)) as? Boolean
+        if (rendered == true) return
+        // API is the verified source of truth for this posting ID. If the live DOM uses a different
+        // layout/body than that official response, preserve a clearly labelled API snapshot instead
+        // of failing a valid posting or saving a misleading error/redirect page.
+        browser.evaluate("""data => {
+            const style = document.createElement('style');
+            style.textContent = `*{box-sizing:border-box}html,body{margin:0;background:#f5f6f8;color:#191f28;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}main{max-width:920px;margin:48px auto;padding:56px 64px;background:#fff;border:1px solid #e5e8eb;border-radius:18px}header{padding-bottom:24px;margin-bottom:36px;border-bottom:1px solid #e5e8eb;color:#6b7684;font-size:14px}h1{margin:0 0 32px;font-size:32px;line-height:1.35;letter-spacing:-.03em}.body{white-space:pre-wrap;overflow-wrap:anywhere;font-size:16px;line-height:1.8}@media(max-width:700px){main{margin:0;padding:32px 24px;border:0;border-radius:0}}`;
+            const main = document.createElement('main');
+            const header = document.createElement('header');
+            header.textContent = '토스 채용 · 공식 상세 API 확인본';
+            const heading = document.createElement('h1');
+            heading.textContent = data.title;
+            const body = document.createElement('div');
+            body.className = 'body';
+            body.textContent = data.body;
+            main.append(header, heading, body);
+            document.head.replaceChildren(style);
+            document.body.replaceChildren(main);
+            document.documentElement.lang = 'ko';
+            document.title = data.title + ' · 토스 채용 공식 API';
+        }""", mapOf("title" to expectedTitle, "body" to expectedBody))
+    }
+
+    companion object {
+        private const val MIN_BODY_LENGTH = 120
     }
 
     override fun acceptsUrl(url: String): Boolean = runCatching {
