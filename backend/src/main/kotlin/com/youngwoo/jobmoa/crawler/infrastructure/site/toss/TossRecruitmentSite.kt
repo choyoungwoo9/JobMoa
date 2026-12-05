@@ -12,6 +12,9 @@ import java.time.*
 @Component
 class TossRecruitmentSite : RecruitmentSite {
     override val definition = SourceDefinition("toss", "토스", "https://toss.im/career/jobs")
+    // The career page now fetches the position after hydration; its SSR query cache no longer contains the detail.
+    override val extractBeforeDetailNavigation = true
+    private val jobApi = "https://api-public.toss.im/api/v3/ipd-eggnog/career/jobs"
 
     override fun discover(browser: BrowserPage, emit: (DiscoveredPosting) -> Unit) {
         browser.navigate(definition.listingUrl)
@@ -61,39 +64,66 @@ class TossRecruitmentSite : RecruitmentSite {
     }
 
     override fun extract(browser: BrowserPage, posting: DiscoveredPosting): ExtractedPosting {
-        browser.waitFor("#__NEXT_DATA__")
-        val result = browser.evaluate("""() => {
-            const state = JSON.parse(document.querySelector('#__NEXT_DATA__').textContent);
-            const queries = state.props?.pageProps?.prefetchResult?.dehydratedState?.queries;
-            if (!Array.isArray(queries)) throw new Error('토스 상세 데이터 구조 변경');
-            const query = queries.find(q => q.queryKey?.[1] === 'job-detail');
-            if (!query) throw new Error('토스 상세 데이터 누락');
-            return JSON.parse(query.state.data);
-        }""") as? Map<*, *> ?: error("토스 상세 응답 형식 변경")
-        val job = result["job"] as? Map<*, *> ?: error("토스 공고 상세를 가져오지 못했습니다: ${result["errorStatus"]}")
         val expectedId = Regex("(?:^|&)(?:job_id|gh_jid)=(\\d+)(?:&|$)").find(URI(posting.url).rawQuery.orEmpty())?.groupValues?.get(1)
+            ?: error("토스 상세 주소에 공고 ID가 없습니다.")
+        val response = browser.readJson("$jobApi/$expectedId") as? Map<*, *>
+            ?: error("토스 공식 상세 API 응답 형식 변경")
+        check(response["resultType"] == "SUCCESS") { "토스 공식 상세 API 조회 실패: ${response["error"]}" }
+        val job = response["success"] as? Map<*, *> ?: error("토스 공식 상세 API에 공고가 없습니다.")
         check((job["id"] as? Number)?.toLong()?.toString() == expectedId) { "토스 상세 공고 ID가 일치하지 않습니다." }
         val title = job["title"]?.toString().orEmpty()
-        if (!TossJobRule.accepts(job["subCategory"]?.toString().orEmpty(), title) || job["isProspect"] == true) {
-            throw PostingExcluded("토스 직무 규칙에서 제외: ${job["subCategory"]} / $title")
+        val metadata = (job["metadata"] as? List<*>)?.mapNotNull { value ->
+            (value as? Map<*, *>)?.let { (it["id"] as? Number)?.toLong()?.toString().orEmpty() to it["value"] }
+        }?.toMap().orEmpty()
+        val category = metadata["24623243003"]?.toString().orEmpty()
+        if (!TossJobRule.accepts(category, title) || job["internal_job_id"] == null) {
+            throw PostingExcluded("토스 직무 규칙에서 제외: $category / $title")
         }
-        browser.waitFor("h1")
-        val body = browser.evaluate("""() => {
-            const heading = [...document.querySelectorAll('h1')].find(e => e.getClientRects().length);
-            const container = heading?.closest('.p-container__inner');
-            if (!container || container.innerText.length < 120) throw new Error('토스 상세 본문 렌더링 실패');
-            return container.innerText.trim();
-        }""")?.toString().orEmpty()
-        val expiryDate = job["expiryDate"]?.toString()?.takeIf { it.isNotBlank() }
-        val closed = expiryDate?.let { date ->
+        val body = browser.evaluate("""encodedHtml => {
+            const decodedHtml = new DOMParser().parseFromString(encodedHtml, 'text/html').documentElement.textContent || '';
+            const parsed = new DOMParser().parseFromString(decodedHtml, 'text/html');
+            parsed.querySelectorAll('script,style').forEach(e => e.remove());
+            parsed.querySelectorAll('p,div,li,h1,h2,h3,h4,br').forEach(e => e.append(document.createTextNode('\n')));
+            return parsed.body.textContent.trim();
+        }""", job["content"]?.toString().orEmpty())?.toString().orEmpty()
+        check(body.length >= 120) { "토스 공식 상세 API의 공고 본문이 비어 있거나 너무 짧습니다: $title" }
+        val deadline = job["application_deadline"]?.toString()?.takeIf { it.isNotBlank() }
+        val expiryTime = job["expiryTime"]?.toString()?.let { Regex("\\d{1,2}:\\d{2}").find(it)?.value }
+            ?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: LocalTime.MAX
+        val deadlineInstant = deadline?.let { value ->
+            runCatching { OffsetDateTime.parse(value).toInstant() }.getOrNull()
+                ?: runCatching { Instant.parse(value) }.getOrNull()
+                ?: runCatching {
+                    ZonedDateTime.of(LocalDate.parse(value.take(10)), expiryTime, ZoneId.of("Asia/Seoul")).toInstant()
+                }.getOrNull()
+        }
+        val closed = deadlineInstant?.isBefore(Instant.now()) ?: job["expiryDate"]?.toString()?.takeIf { it.isNotBlank() }?.let { value ->
             runCatching {
-                val localDate = LocalDate.parse(date.take(10))
-                val time = job["expiryTime"]?.toString()?.let { Regex("\\d{1,2}:\\d{2}").find(it)?.value }?.let(LocalTime::parse) ?: LocalTime.MAX
-                ZonedDateTime.of(localDate, time, ZoneId.of("Asia/Seoul")).toInstant().isBefore(Instant.now())
+                val localDate = LocalDate.parse(value.take(10))
+                ZonedDateTime.of(localDate, expiryTime, ZoneId.of("Asia/Seoul")).toInstant().isBefore(Instant.now())
             }.getOrDefault(false)
         } ?: false
-        return ExtractedPosting(title, job["company"]?.toString().orEmpty().ifBlank { posting.company },
-            job["location"]?.toString().orEmpty().ifBlank { posting.location }, body, closed)
+        val company = metadata["4169410003"]?.toString().orEmpty().ifBlank { posting.company }
+        val location = (job["location"] as? Map<*, *>)?.get("name")?.toString().orEmpty().ifBlank { posting.location }
+        return ExtractedPosting(title, company, location, body, closed)
+    }
+
+    override fun prepareCapture(browser: BrowserPage, posting: DiscoveredPosting, expectedBodyText: String?) {
+        browser.waitFor("h1")
+        val expectedTitle = posting.title.replace(Regex("\\s+"), " ").trim()
+        val expectedBody = expectedBodyText.orEmpty()
+        check(expectedTitle.isNotEmpty() && expectedBody.length >= 120) { "토스 캡처 검증에 제목 또는 공식 API 본문이 없습니다." }
+        val rendered = browser.evaluate("""expected => {
+            const normalize = text => (text || '').replace(/\s+/g, ' ').trim();
+            const excerpt = normalize(expected.body).slice(0, 120);
+            const actualTitle = normalize([...document.querySelectorAll('h1')].find(e => e.getClientRects().length)?.innerText);
+            const container = document.querySelector('[data-posting-prose="true"]');
+            const actualBody = normalize(container?.innerText);
+            return {title: actualTitle, matches: actualTitle === normalize(expected.title) && excerpt.length >= 40 && actualBody.includes(excerpt)};
+        }""", mapOf("title" to expectedTitle, "body" to expectedBody)) as? Map<*, *>
+        check(rendered?.get("matches") == true) {
+            "토스 원문 페이지에서 제목과 공식 API 본문을 확인하지 못했습니다. 오류 화면은 캡처하지 않습니다: ${rendered?.get("title")}"
+        }
     }
 
     override fun acceptsUrl(url: String): Boolean = runCatching {
