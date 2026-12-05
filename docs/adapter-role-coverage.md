@@ -26,7 +26,8 @@
 - 카카오VX: `개발` 직군의 개발 직함, 또는 `기술` 직군의 명확한 DevOps/SRE·데이터·AI/ML 개발 직무와 엔지니어 직함을 확인한다. 저장된 DevOpsTF 공고의 공식 분류는 `기술 / DevOps`다.
 - Greeting 계열사: 모빌리티의 `개발` 직무, 엔터프라이즈의 `Tech`, 페이·엔터테인먼트의 공식 개발/기술 직군 등 각 회사의 기존 필수 조건을 유지한다. 모빌리티·엔터프라이즈의 제목 후보를 데이터·ML·모바일·풀스택·DevOps/SRE로 보완하고, 페이손해보험·디케이테크인의 명확한 개발 직무명을 확장한다. 키즈노트의 `개발 / 개발` 기준은 유지한다.
 - Greeting 공통 제외식에서 `PM`·`HW`·`QA`는 영문자와 붙어 있는지 확인한다. 한글과 붙은 `QA엔지니어`·`개발PM`은 계속 제외한다. 영문 `Development` 속 `pm` 같은 문자열 때문에 개발 직함이 잘못 제외되는 일을 방지한다. 이 제외식은 카카오 계열 어댑터 내부 규칙이며 다른 기업에 적용하지 않는다.
-- 새로운 사이트나 비개발 분야는 추가하지 않았다. 외부 요청을 새로 실행하지 않고 기존 `/tmp/jobmoa-toss-kakao`의 공식 HTML/API 응답만 참고했다.
+- 2026-12-05 읽기 전용 확인에서 KakaoVX Ninehire 상세 `qUky1AVE`는 HTTP 404와 함께 SSR `closedNotice=true`, 동일 `addressKey`, `status=disabled`, `isListExposed=false`, `reception.canSubmit=false`, 지난 `endAt`을 반환했고, 전체 공개 목록에서도 빠져 있었다. 이 조합이 맞는 KakaoVX Ninehire 상세만 마감 처리한다. 일반 404나 Kakao의 다른 포털·엔드포인트로 규칙을 넓히지 않았다. 실제 수집 실행은 하지 않았다.
+- 새로운 사이트나 비개발 분야는 추가하지 않았다. 직군 선별 규칙은 기존 `/tmp/jobmoa-toss-kakao`의 공식 HTML/API 응답을 근거로 하며, 2026-12-05 KakaoVX 마감 재확인 범위는 위 항목에 별도로 기록했다.
 
 ## Ninehire 재오픈 공고의 마감 판별
 

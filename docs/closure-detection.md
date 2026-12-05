@@ -11,6 +11,7 @@
 | 당근 본사 | `/jobs/role/7689088003/` | 상세 HTTP 404, `h1: 페이지를 찾을 수 없습니다.`, `채용공고 보러 가기` 링크 | 원래 공고와 같은 호스트·경로, 404, 당근 채용 제목과 두 컴포넌트를 함께 확인한다. |
 | 오늘의집 Greeting | `/ko/o/204898` | HTTP 404, `span[data-variant="title-01"]`의 페이지 없음 안내와 `body-01`의 접근 권한 없음/페이지 없음 설명 | 동일 공고 경로의 404와 두 Greeting 컴포넌트를 함께 확인한다. 공개 접수가 불가능해진 상태를 마감/비공개 종료로 취급한다. 403이나 일반 404 HTML은 제외한다. |
 | 카카오VX Ninehire | `/job_posting/8Ar4Ze7g` | `/invalid`로 이동, `h1: 지원서 접수가 마감되었습니다.`, `recruitment.status=disabled`, `reception.canSubmit=false`, 과거 endAt | 같은 호스트·addressKey, `/invalid` 경로·SSR 페이지명, 정확한 H1, `canSubmit=false`와 종료 상태/지난 마감일을 함께 확인한다. |
+| 카카오VX Ninehire | `/job_posting/qUky1AVE` | HTTP 404. SSR에 `closedNotice=true`, 같은 `recruitment.addressKey`, `status=disabled`, `isListExposed=false`, `reception.canSubmit=false`, 지난 `endAt`이 있었다. 공식 공개 목록은 당시 `count=7` 응답 전체에서 해당 ID를 반환하지 않았다. | 상세 URL과 현재 URL의 호스트·경로·addressKey가 일치하고 HTTP 404인 경우에 한해 SSR의 종료 안내·같은 ID·비공개 상태·접수 불가·종료 상태/지난 마감일을 함께 확인한다. |
 | 카카오페이증권 Ninehire | `/job_posting/nMTBt9SH` | 같은 종료 화면. `status=closed`, `canSubmit=false` | 위와 같다. 과거 `closedAt` 값 하나만으로 마감 처리하지 않는다. |
 | 쿠팡 Greenhouse | API `/v1/boards/coupang/jobs/8384816` | 공식 API HTTP 404, JSON `{status:404,error:"Job not found"}` | 공고 ID에 대응하는 정확한 공식 API URL과 404 JSON을 함께 확인한다. API 우선 상세 조회에서 이 응답을 마감 증거로 처리한다. API의 403·429·5xx나 다른 404 본문은 실패다. |
 | LINE | `/ko/jobs/3005/` | 실제 Chrome에서도 403 접근 거부 | 종료 근거를 확인하지 못했으므로 마감 처리하지 않는다. |
@@ -37,7 +38,7 @@ Greeting 종료 컴포넌트 해석은 같은 플랫폼을 사용하는 카카�
 
 ## 처리 흐름
 
-1. 목록 탐색은 기존처럼 HTTP 오류 시 실패한다. 공고 상세 페이지 탐색에만 사이트별 종료 증거를 살펴볼 기회를 준다. 쿠팡은 공개 상세 API의 해당 공고 ID에 대한 정확한 `Job not found` 404 JSON을, LINE Careers는 상세 403과 완전성이 검증된 공식 목록에서 같은 ID가 빠졌거나 명시적 종료 상태인 경우를 마감 증거로 쓴다. 나머지 403·429·5xx는 계속 실패한다.
+1. 목록 탐색은 기존처럼 HTTP 오류 시 실패한다. 공고 상세 페이지 탐색에만 사이트별 종료 증거를 살펴볼 기회를 준다. 쿠팡은 공개 상세 API의 해당 공고 ID에 대한 정확한 `Job not found` 404 JSON을, KakaoVX Ninehire은 동일 addressKey의 상세 404와 SSR 종료 안내·접수 불가·비공개 표시 및 종료 상태/지난 마감일을, LINE Careers는 상세 403과 완전성이 검증된 공식 목록에서 같은 ID가 빠졌거나 명시적 종료 상태인 경우를 마감 증거로 쓴다. 나머지 403·429·5xx는 계속 실패한다.
 2. `RecruitmentSite.closureReason()`에서 사이트별 종료 증거를 확인한다. 늦게 발생하는 클라이언트 이동·알림을 위해 본문 추출 예외 뒤에도 한 번 재확인한다. HTTP 오류 자체나 직군 제외를 종료 증거로 바꾸지 않는다.
 3. 확정한 종료는 `PostingClosed`를 통해 공통 저장 경로로 전달한다. 기존 공고가 있으면 `closed=true`, 마지막 확인 시각과 관측·변화 기록을 같은 트랜잭션으로 갱신한다.
 4. 작업 결과는 `COMPLETED/CLOSED`다. 수집 실패나 ‘내용 동일’로 섞지 않는다. 판별 근거는 작업의 진단 메시지(`error`)에 저장하고, 원래 실패의 재시도인 경우 정상 완료와 동일하게 상위 실패 해결 시각을 기록한다.
@@ -57,6 +58,7 @@ Greeting 종료 컴포넌트 해석은 같은 플랫폼을 사용하는 카카�
 - 위 대표 사이트의 실제 화면·SSR 데이터·네이티브 알림과 공식 Greenhouse 오류 JSON을 확인했다. 추가 대량 수집이나 429 재시도는 하지 않았다.
 - 캡처한 실제 HTML/SSR을 모든 외부 요청이 차단된 Playwright 환경에 재현해 양성 및 오판 방지 사례를 확인했다. 다른 공고 ID·호스트, 일반 404, 403/429/500, 다른 알림은 마감으로 처리되지 않았다.
 - 실제 `BrowserSession`을 localhost 응답에 연결해 공고 404/410 화면 확인, 목록 404와 공고 403/429/500 실패, alert 수집을 검증했다.
+- 2026-12-05 읽기 전용 KakaoVX 확인에서 공고 `qUky1AVE`의 공식 상세 URL은 HTTP 404였고, SSR의 같은 addressKey·`closedNotice=true`·`status=disabled`·`isListExposed=false`·`canSubmit=false`·지난 `endAt`과 전체 공개 목록에서의 ID 부재를 확인했다. 이 직접 404 조건을 어댑터에 추가했으며 실제 재수집으로 DB 마감 반영을 검증하지는 않았다.
 - 임시 MySQL과 크롤러를 끈 Spring 컨텍스트에서 마감 저장·관측·관심 공고 변화 집계, 기존 버전/캡처 경로/관리 정보 보존, 미저장 종료 공고 제외 및 `CLOSED`를 포함한 v2 백업 생성을 확인했다.
 - 백엔드 컴파일·프론트 프로덕션 빌드를 확인했다. 정식 테스트 소스는 추가하지 않았다.
 - 2026-11-21 쿠팡 API 우선 흐름과 호스트별 간격을 구현하고 백엔드 `compileKotlin`을 통과했다. 실제 사이트 수집, 신규·변경 캡처 및 429 재발 여부는 검증하지 않았다.
