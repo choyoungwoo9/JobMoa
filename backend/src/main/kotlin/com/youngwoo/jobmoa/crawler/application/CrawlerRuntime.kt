@@ -86,7 +86,12 @@ class CrawlerRuntime(private val properties: CrawlerProperties, private val task
                             var posting = DiscoveredPosting(task.url, task.company, task.title, task.location)
                             var pageNavigated = false
                             fun navigateAndCheck() {
-                                page.navigatePosting(posting.url)
+                                try {
+                                    page.navigatePosting(posting.url)
+                                } catch (failure: BrowserHttpFailure) {
+                                    if (failure.status == 403) adapter.closureReason(page, posting)?.let { throw PostingClosed(it) }
+                                    throw failure
+                                }
                                 pageNavigated = true
                                 adapter.closureReason(page, posting)?.let { throw PostingClosed(it) }
                                 check(page.responseStatus()?.let { it in 200..399 } != false) {

@@ -10,6 +10,7 @@ import java.time.Instant
 @Component
 class LineRecruitmentSite : RecruitmentSite {
     override val definition = SourceDefinition("line", "LINE", "https://careers.linecorp.com/ko/jobs/")
+    private val listingDataUrl = "https://careers.linecorp.com/page-data/ko/jobs/page-data.json"
     override val discoveryTargets = listOf(
         SourceDefinition("line-careers", "LINE Careers 전체 계열사·지역", definition.listingUrl),
         LyRecruitmentPortal.definition,
@@ -31,7 +32,7 @@ class LineRecruitmentSite : RecruitmentSite {
         }
         require(listingUrl == definition.listingUrl) { "미지원 LINE 목록 주소: $listingUrl" }
         // Gatsby가 목록에 사용하는 전체 데이터다. 화면의 지역 필터나 렌더링 개수에 의존하지 않는다.
-        browser.navigate("https://careers.linecorp.com/page-data/ko/jobs/page-data.json")
+        browser.navigate(listingDataUrl)
         val response = browser.evaluate("() => JSON.parse(document.body.innerText)").asObject("LINE 목록")
         val jobs = response.objectAt("result").objectAt("data").objectAt("allStrapiJobs")
         val edges = jobs["edges"] as? List<*> ?: error("LINE 목록 edges가 없습니다.")
@@ -82,6 +83,29 @@ class LineRecruitmentSite : RecruitmentSite {
         val company = job.names("companies").joinToString(" · ").ifBlank { posting.company }
         check(company.isNotBlank()) { "LINE 상세 기업명이 없습니다." }
         return ExtractedPosting(title.trim(), company, job.names("cities").joinToString(" · ").ifBlank { posting.location }, body, job.isClosed())
+    }
+
+    override fun closureReason(browser: BrowserPage, posting: DiscoveredPosting): String? {
+        if (browser.responseStatus() != 403 || !acceptsUrl(posting.url)) return null
+        val uri = URI(posting.url)
+        if (uri.host != "careers.linecorp.com") return null
+        val id = Regex("/ko/jobs/(\\d+)/?$").find(uri.path)?.groupValues?.get(1) ?: return null
+
+        // LINE returns 403 for some withdrawn jobs. Confirm removal against a complete official
+        // public list; a 403 by itself, or an incomplete/malformed list, remains a failure.
+        browser.navigate(listingDataUrl)
+        val response = browser.evaluate("() => JSON.parse(document.body.innerText)").asObject("LINE 마감 확인 목록")
+        val jobs = response.objectAt("result").objectAt("data").objectAt("allStrapiJobs")
+        val edges = jobs["edges"] as? List<*> ?: error("LINE 마감 확인 목록 edges가 없습니다.")
+        val total = (jobs["totalCount"] as? Number)?.toInt() ?: error("LINE 마감 확인 목록 전체 건수가 없습니다.")
+        check(edges.size == total) { "LINE 마감 확인 목록 데이터가 잘렸습니다: ${edges.size}/$total" }
+        val job = edges.asSequence().mapNotNull { (it as? Map<*, *>)?.get("node") as? Map<*, *> }
+            .firstOrNull { it["strapiId"]?.toString() == id }
+        if (job == null) return "LINE Careers 상세 HTTP 403 및 전체 공식 공개 목록에서 동일 ID($id) 제거 확인"
+        if (job["publish"] != true || job["is_public"] != true || job["is_filters_public"] != true || job.isClosed()) {
+            return "LINE Careers 공식 목록의 동일 ID($id)에 비공개 또는 마감 상태 확인"
+        }
+        return null
     }
 
     override fun acceptsUrl(url: String): Boolean = LyRecruitmentPortal.acceptsUrl(url) || LyCommunicationsPortal.acceptsUrl(url) || runCatching {
