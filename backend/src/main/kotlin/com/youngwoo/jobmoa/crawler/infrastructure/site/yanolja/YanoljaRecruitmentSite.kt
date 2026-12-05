@@ -14,10 +14,31 @@ class YanoljaRecruitmentSite:RecruitmentSite {
     private val excluded=Regex("""product owner|product manager|project manager|QA|analyst|scientist|기획|분석|보안|영업|마케팅|인재풀""",RegexOption.IGNORE_CASE)
     override fun discover(browser:BrowserPage,emit:(DiscoveredPosting)->Unit) {
         browser.navigate(definition.listingUrl)
-        val data=browser.evaluate("""async base=>{const r=await fetch(base+'/jobs',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({appliedFacets:{},limit:100,offset:0,searchText:''})});if(!r.ok)throw new Error('Workday 목록 HTTP '+r.status);return r.json();}""",api) as? Map<*,*> ?: error("야놀자 Workday 목록 구조 변경")
+        val data=browser.evaluate("""async base=>{
+            const limit=20, rows=[];
+            let total=null;
+            for(let offset=0; total===null || offset<total; offset+=limit){
+                const response=await fetch(base+'/jobs',{
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','Accept':'application/json'},
+                    body:JSON.stringify({appliedFacets:{},limit,offset,searchText:''})
+                });
+                if(!response.ok)throw new Error('Workday 목록 HTTP '+response.status+' (offset='+offset+')');
+                const page=await response.json();
+                if(!Array.isArray(page.jobPostings)||!Number.isInteger(page.total))
+                    throw new Error('야놀자 Workday 공고 목록 응답 구조 변경');
+                if(total!==null && page.total!==total)
+                    throw new Error('야놀자 Workday 전체 건수가 페이지 조회 중 변경됐습니다.');
+                total=page.total;
+                if(page.jobPostings.length===0 && rows.length<total)
+                    throw new Error('야놀자 Workday 목록 일부만 조회됐습니다: '+rows.length+'/'+total);
+                rows.push(...page.jobPostings);
+            }
+            return {total,jobPostings:rows};
+        }""",api) as? Map<*,*> ?: error("야놀자 Workday 목록 구조 변경")
         val rows=data["jobPostings"] as? List<*> ?: error("야놀자 Workday 공고 목록 누락")
         val total=(data["total"] as? Number)?.toInt() ?: error("야놀자 Workday 전체 건수 누락")
-        check(rows.size>=total) { "야놀자 Workday 목록 일부만 조회됐습니다: ${rows.size}/$total" }
+        check(rows.size==total) { "야놀자 Workday 목록 일부만 조회됐습니다: ${rows.size}/$total" }
         rows.forEach { raw ->
             val row=raw as? Map<*,*> ?: error("Workday 공고 형식 변경")
             val title=row["title"]?.toString().orEmpty().trim(); val path=row["externalPath"]?.toString().orEmpty()
