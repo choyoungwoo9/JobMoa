@@ -38,20 +38,32 @@ internal object KakaoAffiliatePortals {
         if (!acceptsUrl(posting.url)) return null
         if (target.id !in ninehireIds) return if (target.id != "kakaobank")
             com.youngwoo.jobmoa.crawler.infrastructure.site.GreetingClosure.reason(browser, posting.url) else null
-        if (browser.currentUrl()?.let { URI(it).host } != URI(posting.url).host) return null
-        val key = URI(posting.url).path.substringAfterLast('/')
+        val expected = URI(posting.url)
+        val current = browser.currentUrl()?.let { runCatching { URI(it) }.getOrNull() } ?: return null
+        if (current.scheme != "https" || current.host != expected.host) return null
+        val key = expected.path.substringAfterLast('/')
         browser.waitFor("#__NEXT_DATA__")
         val data = browser.evaluate("""key => {
             const page = JSON.parse(document.querySelector('#__NEXT_DATA__').textContent);
-            const job = page.props?.pageProps?.recruitment;
-            const closedNotice = [...document.querySelectorAll('h1')].some(e => e.innerText.trim() === '지원서 접수가 마감되었습니다.');
-            if (page.page !== '/job_posting/[addressKey]/invalid' || page.query?.addressKey !== key ||
-                job?.addressKey !== key || !closedNotice || !location.pathname.endsWith('/' + key + '/invalid')) return null;
-            return {status: job.status, canSubmit: job.reception?.canSubmit, endAt: job.reception?.endAt || job.endAt};
+            const props = page.props?.pageProps;
+            const job = props?.recruitment;
+            const invalidRoute = page.page === '/job_posting/[addressKey]/invalid' && page.query?.addressKey === key &&
+                [...document.querySelectorAll('h1')].some(e => e.innerText.trim() === '지원서 접수가 마감되었습니다.') &&
+                location.pathname.endsWith('/' + key + '/invalid');
+            const directMissing = location.pathname === '/job_posting/' + key && props?.closedNotice === true &&
+                job?.addressKey === key && job?.isListExposed === false;
+            if (!invalidRoute && !directMissing) return null;
+            return {directMissing, status: job?.status, canSubmit: job?.reception?.canSubmit, endAt: job?.reception?.endAt || job?.endAt};
         }""", key) as? Map<*, *> ?: return null
         if (data["canSubmit"] != false) return null
+        val direct404 = target.id == "kakaovx" && data["directMissing"] == true &&
+            browser.responseStatus() == 404 && current.path == expected.path
+        val invalidRoute = data["directMissing"] != true && current.path.endsWith("/${key}/invalid")
+        if (!direct404 && !invalidRoute) return null
         return if (data["status"] in setOf("closed", "finished", "ended", "disabled") || deadlinePassed(data["endAt"]?.toString()))
-            "Ninehire 동일 addressKey의 /invalid 화면 + 접수 마감 H1 + canSubmit=false (${data["status"]})" else null
+            if (direct404) "Ninehire 동일 addressKey의 상세 HTTP 404 + closedNotice + isListExposed=false + canSubmit=false (${data["status"]})"
+            else "Ninehire 동일 addressKey의 /invalid 화면 + 접수 마감 H1 + canSubmit=false (${data["status"]})"
+        else null
     }
 
     fun discover(browser: BrowserPage, target: SourceDefinition, emit: (DiscoveredPosting) -> Unit) {
