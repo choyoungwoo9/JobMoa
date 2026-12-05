@@ -254,7 +254,7 @@ Docker 반영 전후 공고 메타데이터·버전 목록·읽음 상태·개�
 
 구현 기준과 실제 화면 확인 범위는 [사이트별 공고 마감 판별](../docs/closure-detection.md)을 참고한다. `RecruitmentSite.closureReason()`은 본문 추출 전에 사이트별 종료 증거를 확인하고, `PostingClosed`는 `TaskService.closeExisting()`으로 전달된다. 기존 공고의 상태·관측·관심 변화만 갱신하고 정상 버전·캡처·개인 관리 정보는 보존한다. 미저장 공고의 종료 화면은 저장하지 않는다.
 
-`BrowserPage.navigatePosting()`만 404/410의 렌더링된 안내를 확인할 수 있다. 일반 목록 탐색, 403/429/5xx의 실패 정책은 유지한다. HTTP 404 하나나 목록 누락은 마감 근거가 아니다. 브라우저 응답 상태·현재 URL·네이티브 알림과 사이트의 DOM/SSR을 함께 확인한다. 공식 JSON API의 실패는 상태·최종 URL·응답 일부를 가진 `BrowserHttpFailure`로 전달해 쿠팡 수집기가 정확한 `Job not found` 응답만 해석한다.
+`BrowserPage.navigatePosting()`은 상세 404/410 응답을 어댑터가 확인하도록 허용하고, 런타임도 탐색 중 `BrowserHttpFailure`가 발생하면 403/404/410의 사이트별 종료 증거를 확인한다. 확인 근거가 없으면 원래 HTTP 실패를 보존한다. 일반 목록 탐색과 429/5xx 실패 정책은 유지한다. HTTP 404 하나나 목록 누락은 마감 근거가 아니다. 브라우저 응답 상태·현재 URL·네이티브 알림과 사이트의 DOM/SSR을 함께 확인한다. 공식 JSON API의 실패는 상태·최종 URL·응답 일부를 가진 `BrowserHttpFailure`로 전달해 쿠팡 수집기가 정확한 `Job not found` 응답만 해석한다.
 
 작업 결과 `CLOSED`는 `COMPLETED`에 속한다. `GET /api/collections/{id}/tasks`의 `closed` 및 진단 메시지(`error`)로 판별 결과를 확인할 수 있다. 기업별 결과의 `closed`는 성공 처리된 마감 공고 수로, `succeeded`에 포함된다. 본문이 달라지지 않았음을 확인한 `IDENTICAL`과 구별한다. 수집 후 변화 요약의 새로 마감된 공고·관심 공고도 같은 트랜잭션에서 기록한다.
 

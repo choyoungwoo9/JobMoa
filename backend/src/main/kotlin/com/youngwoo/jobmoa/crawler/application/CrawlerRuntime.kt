@@ -6,7 +6,7 @@ import com.youngwoo.jobmoa.collection.domain.repository.*
 import com.youngwoo.jobmoa.applicationrequirements.application.ApplicationRequirementService
 import com.youngwoo.jobmoa.applicationrequirements.domain.PublicPageFetchLease
 import com.youngwoo.jobmoa.crawler.domain.model.*
-import com.youngwoo.jobmoa.crawler.domain.port.BrowserPage
+import com.youngwoo.jobmoa.crawler.domain.port.*
 import com.youngwoo.jobmoa.crawler.infrastructure.browser.*
 import com.youngwoo.jobmoa.crawler.infrastructure.storage.CaptureStorage
 import com.youngwoo.jobmoa.shared.*
@@ -86,17 +86,8 @@ class CrawlerRuntime(private val properties: CrawlerProperties, private val task
                             var posting = DiscoveredPosting(task.url, task.company, task.title, task.location)
                             var pageNavigated = false
                             fun navigateAndCheck() {
-                                try {
-                                    page.navigatePosting(posting.url)
-                                } catch (failure: BrowserHttpFailure) {
-                                    if (failure.status == 403) adapter.closureReason(page, posting)?.let { throw PostingClosed(it) }
-                                    throw failure
-                                }
+                                navigateAndCheckPosting(page, adapter, posting)
                                 pageNavigated = true
-                                adapter.closureReason(page, posting)?.let { throw PostingClosed(it) }
-                                check(page.responseStatus()?.let { it in 200..399 } != false) {
-                                    "공고의 마감을 확인할 수 없는 HTTP ${page.responseStatus()} 응답: ${posting.url}"
-                                }
                             }
                             // 기본 사이트는 기존 순서를 유지한다. API 우선 사이트는 상세 본문을 확인한 뒤
                             // 실제 새 캡처가 필요한 경우에만 원문 페이지를 연다.
@@ -333,5 +324,19 @@ class CrawlerRuntime(private val properties: CrawlerProperties, private val task
         running = false
         discovery.shutdownNow(); workers.shutdownNow(); applicationPageWorkers.shutdownNow()
         discovery.awaitTermination(3, TimeUnit.SECONDS); workers.awaitTermination(3, TimeUnit.SECONDS); applicationPageWorkers.awaitTermination(3, TimeUnit.SECONDS)
+    }
+}
+
+/** Detailed-page HTTP errors become closed only when the site adapter confirms matching evidence. */
+internal fun navigateAndCheckPosting(page: BrowserPage, adapter: RecruitmentSite, posting: DiscoveredPosting) {
+    try {
+        page.navigatePosting(posting.url)
+    } catch (failure: BrowserHttpFailure) {
+        if (failure.status in setOf(403, 404, 410)) adapter.closureReason(page, posting)?.let { throw PostingClosed(it) }
+        throw failure
+    }
+    adapter.closureReason(page, posting)?.let { throw PostingClosed(it) }
+    check(page.responseStatus()?.let { it in 200..399 } != false) {
+        "공고의 마감을 확인할 수 없는 HTTP ${page.responseStatus()} 응답: ${posting.url}"
     }
 }
