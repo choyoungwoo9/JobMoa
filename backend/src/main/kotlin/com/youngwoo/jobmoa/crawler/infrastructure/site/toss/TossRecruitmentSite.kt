@@ -95,7 +95,12 @@ class TossRecruitmentSite : RecruitmentSite {
             parsed.querySelectorAll('p,div,li,h1,h2,h3,h4,br').forEach(e => e.append(document.createTextNode('\n')));
             return parsed.body.textContent.trim();
         }""", job["content"]?.toString().orEmpty())?.toString().orEmpty()
-        val body = if (apiBody.length >= MIN_BODY_LENGTH) apiBody else extractRenderedBody(browser, posting, expectedId, title)
+        val metadataBody = metadata[JOB_DESCRIPTION_METADATA_ID]?.toString()?.trim().orEmpty()
+        val body = when {
+            apiBody.length >= MIN_BODY_LENGTH -> apiBody
+            metadataBody.length >= MIN_BODY_LENGTH -> metadataBody
+            else -> extractRenderedBody(browser, posting, expectedId, title)
+        }
         val deadline = job["application_deadline"]?.toString()?.takeIf { it.isNotBlank() }
         val expiryTime = job["expiryTime"]?.toString()?.let { Regex("\\d{1,2}:\\d{2}").find(it)?.value }
             ?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: LocalTime.MAX
@@ -201,6 +206,7 @@ class TossRecruitmentSite : RecruitmentSite {
 
     companion object {
         private const val MIN_BODY_LENGTH = 120
+        private const val JOB_DESCRIPTION_METADATA_ID = "4155730003"
     }
 
     override fun acceptsUrl(url: String): Boolean = runCatching {
