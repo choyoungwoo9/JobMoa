@@ -47,6 +47,7 @@
 | [adapter-role-coverage-extra.md](adapter-role-coverage-extra.md) | 쿠팡·당근·LINE·우아한형제들 개발 공고의 후보 범위 |
 | [non-development-sources.md](non-development-sources.md) | 기획·PM·디자인·마케팅·영업 후보를 제공하는 사이트와 조건 |
 | [source-bucketplace.md](source-bucketplace.md) | 오늘의집 목록·상세 수집 규칙 |
+| [source-toss.md](source-toss.md) | 토스 통합 채용 포털의 계열사별 후보·상세 수집 규칙 |
 | [source-socar.md](source-socar.md) | 쏘카·나인투원 공식 목록 및 Greeting 상세 규칙 |
 | [source-kurly.md](source-kurly.md) | 컬리 Greeting 테크 공고 규칙 |
 | [source-musinsa.md](source-musinsa.md) | 무신사·5개 자회사별 공고 규칙 |

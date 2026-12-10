@@ -2,6 +2,7 @@ package com.youngwoo.jobmoa.crawler.infrastructure.site.toss
 
 import com.youngwoo.jobmoa.crawler.domain.model.*
 import com.youngwoo.jobmoa.crawler.domain.port.*
+import com.microsoft.playwright.TimeoutError
 import org.springframework.stereotype.Component
 import java.net.URI
 import java.net.URLEncoder
@@ -68,7 +69,7 @@ class TossRecruitmentSite : RecruitmentSite {
             ?: error("토스 상세 주소에 공고 ID가 없습니다.")
         val apiUrl = "$jobApi/$expectedId"
         val response = try {
-            browser.readJson(apiUrl)
+            readJobDetails(browser, apiUrl)
         } catch (failure: BrowserHttpFailure) {
             if (isMissingOfficialJob(failure, apiUrl)) {
                 throw PostingClosed("토스 공식 상세 API의 동일 공고 ID: HTTP 404, errorCode=not_found")
@@ -114,6 +115,16 @@ class TossRecruitmentSite : RecruitmentSite {
         val company = metadata["4169410003"]?.toString().orEmpty().ifBlank { posting.company }
         val location = (job["location"] as? Map<*, *>)?.get("name")?.toString().orEmpty().ifBlank { posting.location }
         return ExtractedPosting(title, company, location, body, closed)
+    }
+
+    /** The official detail API occasionally stalls for a single request; retry only that transient timeout once. */
+    private fun readJobDetails(browser: BrowserPage, apiUrl: String): Any? {
+        return try {
+            browser.readJson(apiUrl)
+        } catch (timeout: TimeoutError) {
+            Thread.sleep(500)
+            browser.readJson(apiUrl)
+        }
     }
 
     private fun isMissingOfficialJob(failure: BrowserHttpFailure, expectedUrl: String): Boolean {
