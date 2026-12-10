@@ -43,7 +43,7 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
   const [categoryId, setCategoryId] = useState(initialNavigation.categoryId)
   const [source, setSource] = useState<SourceId | 'all'>(initialNavigation.source)
   const [companyFilter, setCompanyFilter] = useState<string | null>(initialNavigation.companyFilter)
-  const [tab, setTab] = useState<'all' | 'unread' | 'new'>(initialNavigation.tab)
+  const [tab, setTab] = useState<AppNavigationSnapshot['tab']>(initialNavigation.tab)
   const [query, setQuery] = useState(initialNavigation.query)
   const [sort, setSort] = useState(initialNavigation.sort)
   const [page, setPage] = useState(initialNavigation.page)
@@ -188,6 +188,8 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
   const available = categoryJobs.filter((job) => includeClosed || !job.closed)
   const unread = available.filter((job) => !job.read).length
   const newCount = available.filter((job) => job.latestChange === 'new').length
+  const recentCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
+  const recentCount = available.filter((job) => job.lastSeenAt && Date.parse(job.lastSeenAt) >= recentCutoff).length
   const closedCount = categoryJobs.filter((job) => job.closed).length
   const categoryCounts = useMemo(() => {
     const scoped = data.jobs.filter(job =>
@@ -215,6 +217,7 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
             (source === 'all' || job.sourceId === source) &&
             (tab !== 'unread' || !job.read) &&
             (tab !== 'new' || job.latestChange === 'new') &&
+            (tab !== 'recent' || (!!job.lastSeenAt && Date.parse(job.lastSeenAt) >= recentCutoff)) &&
             `${job.title} ${job.company} ${job.location}`
               .toLocaleLowerCase()
               .includes(query.trim().toLocaleLowerCase()),
@@ -224,9 +227,11 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
             ? a.company.localeCompare(b.company, 'ko')
             : sort === 'oldest'
               ? a.firstSeen.localeCompare(b.firstSeen)
-              : b.firstSeen.localeCompare(a.firstSeen),
+                : tab === 'recent'
+                  ? (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? '')
+                  : b.firstSeen.localeCompare(a.firstSeen),
         ),
-    [data.jobs, changeScope, categoryId, companyFilter, includeClosed, source, tab, query, sort],
+    [data.jobs, changeScope, categoryId, companyFilter, includeClosed, source, tab, query, sort, recentCutoff],
   )
   const listJobs = filtered
   const totalPages = Math.max(1, Math.ceil(listJobs.length / pageSize))
@@ -595,6 +600,18 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
                       }}
                     >
                       이번 수집 신규<span>{newCount}</span>
+                    </button>
+                    <button
+                      role="tab"
+                      aria-selected={tab === 'recent'}
+                      className={tab === 'recent' ? 'active' : ''}
+                      onClick={() => {
+                        setTab('recent')
+                        setPage(1)
+                        setSelectedJob(null)
+                      }}
+                    >
+                      최근 7일<span>{recentCount}</span>
                     </button>
                     <label className="closed-toggle">
                       <input

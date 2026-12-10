@@ -2,7 +2,7 @@ import type { SourceId } from './types'
 
 export type WorkspaceView = 'jobs' | 'history' | 'statistics' | 'interests' | 'applications' | 'ai' | 'career' | 'my'
 export type CareerTab = 'materials' | 'assistant'
-export type JobListTab = 'all' | 'unread' | 'new'
+export type JobListTab = 'all' | 'unread' | 'new' | 'recent'
 export type InterestStatusTab = 'all' | 'not_started' | 'PREPARING' | 'BEFORE_APPLY' | 'APPLIED'
 
 export interface InterestNavigationSnapshot {
