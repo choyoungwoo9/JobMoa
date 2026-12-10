@@ -189,7 +189,7 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
   const unread = available.filter((job) => !job.read).length
   const newCount = available.filter((job) => job.latestChange === 'new').length
   const recentCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
-  const recentCount = available.filter((job) => job.lastSeenAt && Date.parse(job.lastSeenAt) >= recentCutoff).length
+  const recentCount = available.filter((job) => Date.parse(job.firstSeen) >= recentCutoff).length
   const closedCount = categoryJobs.filter((job) => job.closed).length
   const categoryCounts = useMemo(() => {
     const scoped = data.jobs.filter(job =>
@@ -217,7 +217,7 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
             (source === 'all' || job.sourceId === source) &&
             (tab !== 'unread' || !job.read) &&
             (tab !== 'new' || job.latestChange === 'new') &&
-            (tab !== 'recent' || (!!job.lastSeenAt && Date.parse(job.lastSeenAt) >= recentCutoff)) &&
+            (tab !== 'recent' || Date.parse(job.firstSeen) >= recentCutoff) &&
             `${job.title} ${job.company} ${job.location}`
               .toLocaleLowerCase()
               .includes(query.trim().toLocaleLowerCase()),
@@ -227,9 +227,7 @@ function Workspace({ collection }: { collection: ReturnType<typeof useCollection
             ? a.company.localeCompare(b.company, 'ko')
             : sort === 'oldest'
               ? a.firstSeen.localeCompare(b.firstSeen)
-                : tab === 'recent'
-                  ? (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? '')
-                  : b.firstSeen.localeCompare(a.firstSeen),
+                : b.firstSeen.localeCompare(a.firstSeen),
         ),
     [data.jobs, changeScope, categoryId, companyFilter, includeClosed, source, tab, query, sort, recentCutoff],
   )
